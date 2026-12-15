@@ -24,7 +24,7 @@ git switch main
 git pull --ff-only
 git switch -c feature/your-task
 # 編輯檔案並執行測試後
-git add -- path/to/changed-file
+git add -- 修改的檔案路徑
 git commit -m "Describe your change"
 git push -u origin feature/your-task
 ```
