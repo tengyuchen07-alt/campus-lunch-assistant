@@ -1,0 +1,7 @@
+﻿restaurant_id,name,meal_name,price_twd,walk_minutes,diet_tags,indoor_seating
+R001,好食廚房,椒鹽豬排飯,90,7,,TRUE
+R002,親愛的鍋,養生番茄鍋,160,3,vegetarian,TRUE
+R003,伍師傅車輪餅,奶油餅,25,3,,FALSE
+R004,饗食天堂,吃到飽,1028,67,vegetarian,TRUE
+R005,安南屋,牛肉河粉,90,10,,TRUE
+R006,安南屋,牛肉麵,100,10,,TRUE

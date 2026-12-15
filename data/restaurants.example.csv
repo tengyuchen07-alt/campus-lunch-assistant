@@ -1,0 +1,7 @@
+restaurant_id,name,meal_name,price_twd,walk_minutes,diet_tags,indoor_seating
+R001,校門口蔬食坊,豆腐蔬菜飯盒,95,4,vegetarian,true
+R002,巷口自助餐,滷雞腿便當,100,6,,true
+R003,綠葉輕食,烤蔬菜三明治,110,8,vegetarian,true
+R004,學園麵館,番茄蔬菜麵,85,5,vegetarian,false
+R005,轉角飯糰,紫米蔬菜飯糰,65,3,vegetarian|vegan,false
+R006,午間食堂,咖哩雞肉飯,120,9,,true
