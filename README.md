@@ -80,76 +80,81 @@ git push -u origin feature/your-task
 pip install -r requirements.txt
 ```
 
-### 環境設定
+## 環境設定
 
-複製 `.env.example` 為 `.env`，並填入 OpenWeatherMap API Key。
+需要 Python 3.11 以上。以下指令以 Windows PowerShell 為例，請在專案根目錄執行。
 
-```dotenv
-OPENWEATHER_API_KEY=your_api_key
-WEATHER_MODE=live
+建立虛擬環境並安裝套件：
+
+```powershell
+py -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-API Key 申請網址：https://home.openweathermap.org/api_keys
+將 `.env.example` 複製為 `.env`，填入自己的設定：
 
-### 使用方式
-
-```python
-from weather_tool import get_current_weather
-
-result = get_current_weather("中壢", "TW")
-print(result)
+```powershell
+Copy-Item .env.example .env
 ```
 
-預設查詢中壢，也可以指定其他城市及國家代碼。
+`.env` 需要以下變數（不要把填好真實金鑰的 `.env` 提交到 GitHub）：
 
-回傳範例：
-
-```json
-{
-    "status": "ok",
-    "condition": "rain",
-    "message": "中壢目前天氣: 小雨"
-}
-```
-
-| 欄位 | 可能的值 |
+| 變數 | 說明 |
 |---|---|
-| status | ok、error |
-| condition | rain、clear、other、unknown |
-| message | 天氣描述或錯誤訊息 |
+| `AZURE_OPENAI_ENDPOINT` | Azure OpenAI / Foundry 端點 |
+| `AZURE_OPENAI_API_KEY` | 對應端點的 API Key |
+| `AZURE_OPENAI_CHAT_DEPLOYMENT_NAME` | 聊天模型部署名稱 |
+| `OPENWEATHER_API_KEY` | OpenWeatherMap API Key（天氣查詢用） |
+| `WEATHER_MODE` | `live` 真實查詢，或 `clear` / `rain` / `error` 模擬模式 |
 
-Agent 僅在 status 為 ok 且 condition 為 rain 時調整當次搜尋的步行上限。其他情況維持原本條件。
+## 啟動程式
 
-### 測試模式
+程式由兩個部分組成，啟動順序不能顛倒：先開 MCP 抽選服務，再開介面。
 
-透過 WEATHER_MODE 切換查詢模式：
+終端機一，啟動 MCP 抽選服務（保持運行，不要關閉）：
 
-| 模式 | 說明 |
-|---|---|
-| live | 真實天氣查詢 |
-| clear | 模擬晴天 |
-| rain | 模擬雨天 |
-| error | 模擬 API 查詢逾時 |
-
-```bash
-env WEATHER_MODE=clear python weather_tool.py
-env WEATHER_MODE=rain python weather_tool.py
-env WEATHER_MODE=error python weather_tool.py
+```powershell
+.\.venv\Scripts\python.exe mcp_server.py
 ```
 
-模擬模式不需要網路或 API Key。
+看到 `Uvicorn running on http://127.0.0.1:8000` 代表成功。
 
-### 單元測試
+終端機二，啟動介面，二選一：
 
-```bash
-python -m unittest discover -s tests -p "test_weather_tool.py" -v
+```powershell
+# CLI 終端機對話
+.\.venv\Scripts\python.exe app.py
+
+# DevUI 網頁介面（瀏覽器開啟 http://127.0.0.1:8080）
+.\.venv\Scripts\python.exe app.py --devui
 ```
 
-共包含八項單元測試，涵蓋晴天、雨天、多雲、HTTP 錯誤、API 逾時、JSON 格式異常、未知天氣代碼及 Fixture。
+DevUI 只綁定本機 `127.0.0.1`，請勿改成對外開放。展示時建議只用一個對話，開始前先輸入「重設」清空狀態。
 
-### 注意事項
+## 使用範例
 
-- HTTP 請求的 timeout 設為 5 秒。
-- API 查詢失敗時回傳 error 與 unknown。
-- 禁止將包含真實 API Key 的 `.env` 提交至 GitHub。
-- 模擬測試結果不代表當下的真實天氣。
+依序輸入，每句分開送出：
+
+```text
+推薦 100 元以內的午餐，步行 10 分鐘內
+改成步行 5 分鐘內，其他一樣
+幫我抽一家
+重設
+```
+
+## 測試
+
+完整測試需要 MCP 服務先啟動（見上）。在另一個終端機執行：
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+```
+
+共 22 項測試。catalog、搜尋、天氣與 Agent 狀態測試不需要 MCP 服務，只有抽選整合測試需要。
+
+## 常見問題
+
+- **401 Access denied**：Azure 的 endpoint 與 API Key 不配對。檢查 `.env` 三個 Azure 變數是否填反或複製不完整，endpoint 與 key 必須來自同一個資源。
+- **抽選失敗 / 抽選暫時無法使用**：MCP 服務沒啟動。先確認終端機一的 `mcp_server.py` 還在運行。
+- **Port 已被占用**：8000 或 8080 已有其他程式使用，先關閉舊的 server 再重啟。
+- **缺少環境變數**：`.env` 不存在或 Azure 變數空白，依「環境設定」補齊。
