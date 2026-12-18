@@ -1,12 +1,52 @@
 # 校園午餐決策助理
 
-在 repo 根目錄執行。純 Python 測試使用標準函式庫。
+## 環境設定
 
-```powershell
+請在本目錄（`campus-lunch-assistant`）執行指令。建立並啟用虛擬環境：
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+```
+
+將 `.env.example` 複製為 `.env`，設定 OpenWeatherMap API Key。Agent Framework 的聊天模型用戶端由呼叫端提供；請依選用的模型服務安裝對應用戶端並設定其金鑰。
+
+## 測試
+
+抽選整合測試需要 FastMCP Server。先在一個終端機啟動服務：
+
+```bash
+source .venv/bin/activate
+python mcp_server.py
+```
+
+再於另一個終端機執行完整測試：
+
+```bash
+source .venv/bin/activate
 python -m unittest discover -s tests -v
 ```
 
-呼叫 Python 介面。
+其他 catalog、搜尋、天氣及 Agent 狀態測試不需要 MCP Server。
+
+## Agent Framework 整合
+
+`LunchFrameworkSession` 將 Agent Framework 對話 session 與午餐偏好、候選清單狀態配對。每位使用者應建立自己的 session。`create_framework_session` 會載入店家資料，並連接搜尋、天氣與 FastMCP 抽選工具：
+
+```python
+from agent import create_framework_session
+
+async def run_example(chat_client):
+    # chat_client 須為已設定好的 Agent Framework 相容聊天用戶端。
+    assistant = create_framework_session(chat_client)
+    response = await assistant.run("推薦 100 元內的素食午餐")
+    print(response)
+```
+
+重設條件時，Agent 會清除偏好與候選，並開始新的對話 session。
+
+## 直接呼叫搜尋函式
 
 ```python
 from catalog import load_catalog
