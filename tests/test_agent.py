@@ -71,6 +71,27 @@ class LunchAgentTests(unittest.TestCase):
 
 
 class FrameworkToolTests(unittest.IsolatedAsyncioTestCase):
+    async def test_clear_budget_exclude_rice_and_list_unfiltered_catalog(self):
+        import json
+
+        catalog = load_catalog("data/restaurants.csv")
+        agent = LunchAgent(search_lunch, catalog=catalog)
+        search = build_framework_tools(agent)[0].func
+        await search(max_budget=200, max_walk_minutes=10)
+        filtered = json.loads(await search(exclude_meal_keywords=["飯"]))
+        later = json.loads(await search(clear_budget=True))
+        self.assertEqual(filtered["candidate_ids"], ["R003", "R002", "R005"])
+        self.assertIsNone(later["preferences"]["max_budget"])
+        self.assertEqual(later["preferences"]["max_walk_minutes"], 10)
+        self.assertEqual(later["candidate_ids"], filtered["candidate_ids"])
+        self.assertEqual(later["total_matches"], 4)
+
+        all_rows = json.loads(await search(list_all=True, ignore_filters=True))
+        self.assertEqual(all_rows["total_matches"], 6)
+        self.assertEqual(all_rows["candidate_ids"], ["R003", "R002", "R001", "R005", "R006", "R004"])
+        self.assertEqual(all_rows["preferences"]["exclude_meal_keywords"], ["飯"])
+        self.assertEqual(json.loads(await search())["candidate_ids"], filtered["candidate_ids"])
+
     async def test_tools_register_and_preserve_multi_turn_state(self):
         picker_inputs = []
 

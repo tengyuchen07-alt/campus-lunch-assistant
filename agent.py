@@ -10,6 +10,8 @@ import random
 import asyncio
 import inspect
 import json
+from contextvars import ContextVar
+from weakref import WeakKeyDictionary
 from typing import Any, Callable
 
 from state import SessionState
@@ -31,7 +33,8 @@ class LunchAgent:
 
     def handle_turn(self, action: str = "search", updates: dict[str, Any] | None = None,
                     *, city: str = "中壢", country_code: str = "TW",
-                    rainy_walk_limit: int | None = None) -> dict[str, Any]:
+                    rainy_walk_limit: int | None = None,
+                    list_all: bool = False, ignore_filters: bool = False) -> dict[str, Any]:
         """Run an explicit action: search, pick, or reset. Omitted fields persist."""
         updates = updates or {}
         if action == "reset":
@@ -48,10 +51,11 @@ class LunchAgent:
         except (TypeError, ValueError) as exc:
             return {"status": "error", "action": "search", "message": str(exc),
                     "preferences": self.state.snapshot_preferences()}
-        effective = dict(preferences)
+        effective = (SessionState().snapshot_preferences()
+                     if ignore_filters else dict(preferences))
         weather = None
         # Weather is opt-in: only query when this turn explicitly supplies a rainy limit.
-        if rainy_walk_limit is not None:
+        if rainy_walk_limit is not None and not ignore_filters:
             if isinstance(rainy_walk_limit, bool) or not isinstance(rainy_walk_limit, int) or rainy_walk_limit < 0:
                 return {"status": "error", "message": "rainy_walk_limit must be a non-negative integer"}
             if self.weather_tool is None:
@@ -69,8 +73,9 @@ class LunchAgent:
                     current, rainy_walk_limit) if current is not None else rainy_walk_limit
 
         try:
-            result = (self.search_lunch_tool(self.catalog, **effective) if self.catalog is not None
-                      else self.search_lunch_tool(**effective))
+            search_args = {**effective, "list_all": True} if list_all else effective
+            result = (self.search_lunch_tool(self.catalog, **search_args) if self.catalog is not None
+                      else self.search_lunch_tool(**search_args))
         except Exception as exc:
             version = self.state.set_candidates([])
             return {"status": "error", "action": "search", "message": str(exc),
@@ -156,16 +161,25 @@ def create_agent(search_lunch: Callable[..., dict[str, Any]],
 AGENT_INSTRUCTIONS = """You are a campus lunch decision assistant.
 Use tools for restaurant and weather facts. Never invent restaurant details.
 For follow-up searches, pass only preference fields the user explicitly changes;
-the search tool preserves all other preferences. Use rainy_walk_limit only when
+the search tool preserves all other preferences. When the user removes a budget
+limit, use clear_budget=true. When the user declines rice dishes, run a new search
+with exclude_meal_keywords=["飯"]. Keep that filter in later searches unless
+the user removes it. For "列出無條件篩選下的所有結果", call search_lunch with
+list_all=true and ignore_filters=true, then list every returned item. That bypasses
+saved preferences for this search only. Display items in the tool's order unless
+the user explicitly asks for a different ordering. Use rainy_walk_limit only when
 the user asks for a rain-dependent walking limit. After each search, explain the
 effective conditions and summarize the returned restaurant names, meals, prices,
 walking times, and recommendation reasons. Use the pick tool only when asked to
-draw from the current results. On a reset request, call reset_preferences."""
+draw from the current results. If there are no candidates, report that and stop.
+On a reset request, call reset_preferences and confirm the reset. Do not search or pick in that turn."""
 
 
 def build_framework_tools(lunch_agent: LunchAgent, *, on_reset: Callable[[], None] | None = None):
     """Create typed Microsoft Agent Framework tools for one user's stateful agent."""
     from agent_framework import tool
+
+    active_agent = _active_lunch_agent
 
     @tool
     async def search_lunch(
@@ -174,34 +188,46 @@ def build_framework_tools(lunch_agent: LunchAgent, *, on_reset: Callable[[], Non
         diet_tags: list[str] | None = None,
         prefer_indoor: bool | None = None,
         rainy_walk_limit: int | None = None,
+        clear_budget: bool = False,
+        exclude_meal_keywords: list[str] | None = None,
+        list_all: bool = False,
+        ignore_filters: bool = False,
     ) -> str:
-        """Search up to three lunch meals. Supply only preference fields the user changed.
+        """Search lunch meals. Supply only preference fields the user changed.
 
-        max_budget and max_walk_minutes are inclusive. diet_tags accepts vegetarian or
-        vegan. rainy_walk_limit checks current weather and temporarily applies a shorter
-        walking limit only when it is raining.
+        max_budget and max_walk_minutes are inclusive. Use clear_budget to remove the
+        saved budget limit while preserving other preferences. exclude_meal_keywords
+        replaces the saved list of meal-name substrings to exclude. Pass [] to clear it.
+        list_all returns every match instead of three. ignore_filters bypasses saved
+        preferences for this search only. diet_tags accepts vegetarian or vegan.
+        rainy_walk_limit temporarily applies a shorter walking limit when it is raining.
         """
         updates: dict[str, Any] = {}
         for key, value in (("max_budget", max_budget),
                            ("max_walk_minutes", max_walk_minutes),
                            ("diet_tags", diet_tags),
-                           ("prefer_indoor", prefer_indoor)):
+                           ("prefer_indoor", prefer_indoor),
+                           ("exclude_meal_keywords", exclude_meal_keywords)):
             if value is not None:
                 updates[key] = value
-        result = await lunch_agent.handle_turn_async(
-            "search", updates, rainy_walk_limit=rainy_walk_limit
+        if clear_budget:
+            updates["max_budget"] = None
+        result = await (active_agent.get() or lunch_agent).handle_turn_async(
+            "search", updates, rainy_walk_limit=rainy_walk_limit,
+            list_all=list_all, ignore_filters=ignore_filters,
         )
         return json.dumps(result, ensure_ascii=False)
 
     @tool
     async def get_current_weather(city: str = "中壢", country_code: str = "TW") -> str:
         """Get current weather for a city. Use this when the user asks about weather."""
-        if lunch_agent.weather_tool is None:
+        handler = active_agent.get() or lunch_agent
+        if handler.weather_tool is None:
             result = {"status": "error", "condition": "unknown",
                       "message": "Weather service unavailable"}
         else:
             try:
-                result = lunch_agent.weather_tool(city, country_code)
+                result = handler.weather_tool(city, country_code)
             except Exception as exc:
                 result = {"status": "error", "condition": "unknown", "message": str(exc)}
         return json.dumps(result, ensure_ascii=False)
@@ -209,18 +235,21 @@ def build_framework_tools(lunch_agent: LunchAgent, *, on_reset: Callable[[], Non
     @tool
     async def pick_lunch() -> str:
         """Randomly pick one restaurant from the candidates in the latest search."""
-        result = await lunch_agent.handle_turn_async("pick")
+        result = await (active_agent.get() or lunch_agent).handle_turn_async("pick")
         return json.dumps(result, ensure_ascii=False)
 
     @tool
     def reset_preferences() -> str:
         """Clear this user's saved lunch preferences and current candidates."""
-        result = lunch_agent.handle_turn("reset")
+        result = (active_agent.get() or lunch_agent).handle_turn("reset")
         if on_reset is not None:
             on_reset()
         return json.dumps(result, ensure_ascii=False)
 
     return [search_lunch, get_current_weather, pick_lunch, reset_preferences]
+
+
+_active_lunch_agent: ContextVar[LunchAgent | None] = ContextVar("active_lunch_agent", default=None)
 
 
 class LunchFrameworkSession:
@@ -231,7 +260,51 @@ class LunchFrameworkSession:
     """
 
     def __init__(self, chat_client: Any, lunch_agent: LunchAgent):
-        from agent_framework import Agent
+        from agent_framework import (
+            Agent, AgentResponse, Content, Message, ResponseStream, agent_middleware, function_middleware,
+        )
+
+        handlers = WeakKeyDictionary()
+
+        def handler_for(session):
+            if session is not None and session in handlers:
+                return handlers[session]
+            handler = LunchAgent(
+                lunch_agent.search_lunch_tool, lunch_agent.weather_tool, lunch_agent.pick_tool,
+                catalog=lunch_agent.catalog, chooser=lunch_agent.chooser,
+            )
+            if session is not None:
+                handlers[session] = handler
+            return handler
+
+        @function_middleware
+        async def route_tool(context, call_next):
+            token = _active_lunch_agent.set(handler_for(context.session))
+            try:
+                await call_next()
+            finally:
+                _active_lunch_agent.reset(token)
+
+        @agent_middleware
+        async def handle_control_turn(context, call_next):
+            command = context.messages[-1].text.strip().strip("。！!?？") if context.messages else ""
+            if command in {"重設", "重置", "重設條件", "清除條件"}:
+                handler_for(context.session).handle_turn("reset")
+                self._request_reset()
+                text = "已重設午餐偏好與候選清單。"
+            elif command in {"幫我抽一家", "抽一家", "幫我抽一間", "抽一間", "抽選"} and not handler_for(context.session).state.snapshot_candidates()[1]:
+                text = "目前沒有可抽選的候選店家。請先搜尋午餐。"
+            else:
+                await call_next()
+                return
+            response = AgentResponse(messages=[Message(role="assistant", contents=[Content.from_text(text)])])
+            if context.stream:
+                async def updates():
+                    for update in response.to_updates():
+                        yield update
+                context.result = ResponseStream(updates(), finalizer=AgentResponse.from_updates)
+            else:
+                context.result = response
 
         self._reset_requested = False
         self.agent = Agent(
@@ -240,6 +313,7 @@ class LunchFrameworkSession:
             description="Recommends campus lunch options using the current catalog and weather.",
             instructions=AGENT_INSTRUCTIONS,
             tools=build_framework_tools(lunch_agent, on_reset=self._request_reset),
+            middleware=[handle_control_turn, route_tool],
         )
         self.session = self.agent.create_session()
 

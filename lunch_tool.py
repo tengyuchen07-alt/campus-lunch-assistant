@@ -15,8 +15,10 @@ def search_lunch(
     max_walk_minutes: int | None = None,
     diet_tags: list[str] | None = None,
     prefer_indoor: bool = False,
+    exclude_meal_keywords: list[str] | None = None,
+    list_all: bool = False,
 ) -> dict:
-    """Return at most three meal options and the number of qualifying rows."""
+    """Return the top three or all qualifying meals, plus the total count."""
     for field, value in (("max_budget", max_budget), ("max_walk_minutes", max_walk_minutes)):
         if value is not None and (type(value) is not int or value < 0):
             raise ValueError(f"{field} 必須是非負整數或空值")
@@ -29,18 +31,20 @@ def search_lunch(
     required_tags = set(tag.strip().lower() for tag in (diet_tags or []))
     if required_tags - DIET_TAGS:
         raise ValueError(f"diet_tags 僅接受 {', '.join(sorted(DIET_TAGS))}")
+    excluded = [word.strip().casefold() for word in (exclude_meal_keywords or []) if word.strip()]
     matches = [
         entry for entry in restaurants
         if (max_budget is None or entry.price_twd <= max_budget)
         and (max_walk_minutes is None or entry.walk_minutes <= max_walk_minutes)
         and required_tags.issubset(entry.diet_tags)
+        and not any(word in entry.meal_name.casefold() for word in excluded)
     ]
     matches.sort(key=lambda entry: (
         prefer_indoor and not entry.indoor_seating,
         entry.walk_minutes, entry.price_twd, entry.restaurant_id,
     ))
     items = []
-    for entry in matches[:3]:
+    for entry in (matches if list_all else matches[:3]):
         item = asdict(entry)
         item["diet_tags"] = list(entry.diet_tags)
         items.append(item)

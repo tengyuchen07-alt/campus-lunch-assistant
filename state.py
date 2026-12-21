@@ -6,7 +6,7 @@ from threading import RLock
 from typing import Any
 
 
-PREFERENCE_FIELDS = ("max_budget", "max_walk_minutes", "diet_tags", "prefer_indoor")
+PREFERENCE_FIELDS = ("max_budget", "max_walk_minutes", "diet_tags", "prefer_indoor", "exclude_meal_keywords")
 
 
 @dataclass
@@ -34,7 +34,8 @@ class SessionState:
 
     def snapshot_preferences(self) -> dict[str, Any]:
         with self._lock:
-            return {**self.preferences, "diet_tags": list(self.preferences["diet_tags"])}
+            return {key: list(value) if isinstance(value, list) else value
+                    for key, value in self.preferences.items()}
 
     def set_candidates(self, candidate_ids: list[str]) -> int:
         with self._lock:
@@ -70,6 +71,13 @@ def validate_preferences(updates: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(tags, (list, tuple)) or any(not isinstance(x, str) for x in tags):
             raise ValueError("diet_tags must be a list of strings")
         result["diet_tags"] = list(dict.fromkeys(x.strip().lower() for x in tags if x.strip()))
+    if "exclude_meal_keywords" in result:
+        keywords = result["exclude_meal_keywords"]
+        if not isinstance(keywords, list) or any(not isinstance(word, str) for word in keywords):
+            raise ValueError("exclude_meal_keywords must be a list of strings")
+        result["exclude_meal_keywords"] = list(dict.fromkeys(
+            word.strip().casefold() for word in keywords if word.strip()
+        ))
     if "prefer_indoor" in result and not isinstance(result["prefer_indoor"], bool):
         raise ValueError("prefer_indoor must be a boolean")
     return result
