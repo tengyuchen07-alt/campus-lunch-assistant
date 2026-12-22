@@ -18,7 +18,7 @@ class LunchAgentTests(unittest.TestCase):
         second = agent.handle_turn(updates={"max_walk_minutes": 5})
         self.assertEqual(first["status"], "ok")
         self.assertEqual(second["preferences"], {
-            "max_budget": 100, "max_walk_minutes": 5,
+            "min_budget": None, "max_budget": 100, "max_walk_minutes": 5,
             "diet_tags": ["vegetarian"], "prefer_indoor": False,
         })
         self.assertTrue(all(item["price_twd"] <= 100 and "vegetarian" in item["diet_tags"]
@@ -71,6 +71,23 @@ class LunchAgentTests(unittest.TestCase):
 
 
 class FrameworkToolTests(unittest.IsolatedAsyncioTestCase):
+    async def test_budget_bounds(self):
+        import json
+
+        agent = LunchAgent(search_lunch, catalog=load_catalog("data/restaurants.csv"))
+        search = build_framework_tools(agent)[0].func
+        await search(max_budget=90, max_walk_minutes=10)
+        result = json.loads(await search(min_budget=100))
+        self.assertEqual(result["candidate_ids"], ["R002", "R006"])
+        self.assertEqual(result["preferences"]["max_walk_minutes"], 10)
+        self.assertIsNone(result["preferences"]["max_budget"])
+        self.assertEqual(json.loads(await search(min_budget=100, max_budget=100))["candidate_ids"], ["R006"])
+        self.assertEqual(json.loads(await search(min_budget=101, max_budget=100))["status"], "error")
+        self.assertEqual(json.loads(await search())["candidate_ids"], ["R006"])
+        self.assertEqual(json.loads(await search(clear_min_budget=True))["total_matches"], 4)
+        await search(min_budget=100)
+        self.assertEqual(json.loads(await search(clear_budget=True))["total_matches"], 5)
+
     async def test_clear_budget_exclude_rice_and_list_unfiltered_catalog(self):
         import json
 

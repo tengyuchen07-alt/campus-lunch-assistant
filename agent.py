@@ -161,8 +161,11 @@ def create_agent(search_lunch: Callable[..., dict[str, Any]],
 AGENT_INSTRUCTIONS = """You are a campus lunch decision assistant.
 Use tools for restaurant and weather facts. Never invent restaurant details.
 For follow-up searches, pass only preference fields the user explicitly changes;
-the search tool preserves all other preferences. When the user removes a budget
-limit, use clear_budget=true. When the user declines rice dishes, run a new search
+the search tool preserves all non-budget preferences. A new budget replaces both
+price bounds. For "預算改成 100 元以上，其他條件不變" call search_lunch(min_budget=100).
+For "100 元以內" pass max_budget=100. For "100 到 200 元" pass both bounds.
+When adding a bound to an existing range, pass both desired bounds.
+Use clear_min_budget or clear_max_budget to remove one bound, clear_budget for both. When the user declines rice dishes, run a new search
 with exclude_meal_keywords=["飯"]. Keep that filter in later searches unless
 the user removes it. For "列出無條件篩選下的所有結果", call search_lunch with
 list_all=true and ignore_filters=true, then list every returned item. That bypasses
@@ -192,25 +195,33 @@ def build_framework_tools(lunch_agent: LunchAgent, *, on_reset: Callable[[], Non
         exclude_meal_keywords: list[str] | None = None,
         list_all: bool = False,
         ignore_filters: bool = False,
+        min_budget: int | None = None,
+        clear_min_budget: bool = False,
+        clear_max_budget: bool = False,
     ) -> str:
         """Search lunch meals. Supply only preference fields the user changed.
 
-        max_budget and max_walk_minutes are inclusive. Use clear_budget to remove the
-        saved budget limit while preserving other preferences. exclude_meal_keywords
+        min_budget (minimum price), max_budget (maximum price) and max_walk_minutes
+        are inclusive. Setting either price replaces the range. Supply both to keep both.
+        clear_budget removes both limits. clear_min_budget and clear_max_budget
+        remove just the specified limit. exclude_meal_keywords
         replaces the saved list of meal-name substrings to exclude. Pass [] to clear it.
         list_all returns every match instead of three. ignore_filters bypasses saved
         preferences for this search only. diet_tags accepts vegetarian or vegan.
         rainy_walk_limit temporarily applies a shorter walking limit when it is raining.
         """
         updates: dict[str, Any] = {}
-        for key, value in (("max_budget", max_budget),
-                           ("max_walk_minutes", max_walk_minutes),
+        for key, value in (("max_walk_minutes", max_walk_minutes),
                            ("diet_tags", diet_tags),
                            ("prefer_indoor", prefer_indoor),
                            ("exclude_meal_keywords", exclude_meal_keywords)):
             if value is not None:
                 updates[key] = value
-        if clear_budget:
+        if min_budget is not None or max_budget is not None:
+            updates.update(min_budget=min_budget, max_budget=max_budget)
+        if clear_budget or clear_min_budget:
+            updates["min_budget"] = None
+        if clear_budget or clear_max_budget:
             updates["max_budget"] = None
         result = await (active_agent.get() or lunch_agent).handle_turn_async(
             "search", updates, rainy_walk_limit=rainy_walk_limit,

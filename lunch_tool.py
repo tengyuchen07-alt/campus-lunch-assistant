@@ -11,6 +11,7 @@ DEFAULT_CATALOG = Path(__file__).resolve().parent / "data" / "restaurants.csv"
 def search_lunch(
     restaurants: Iterable[Restaurant],
     *,
+    min_budget: int | None = None,
     max_budget: int | None = None,
     max_walk_minutes: int | None = None,
     diet_tags: list[str] | None = None,
@@ -19,9 +20,11 @@ def search_lunch(
     list_all: bool = False,
 ) -> dict:
     """Return the top three or all qualifying meals, plus the total count."""
-    for field, value in (("max_budget", max_budget), ("max_walk_minutes", max_walk_minutes)):
+    for field, value in (("min_budget", min_budget), ("max_budget", max_budget), ("max_walk_minutes", max_walk_minutes)):
         if value is not None and (type(value) is not int or value < 0):
             raise ValueError(f"{field} 必須是非負整數或空值")
+    if min_budget is not None and max_budget is not None and min_budget > max_budget:
+        raise ValueError("最低預算不可高於最高預算")
     if type(prefer_indoor) is not bool:
         raise ValueError("prefer_indoor 必須是布林值")
     if diet_tags is not None and (
@@ -34,7 +37,8 @@ def search_lunch(
     excluded = [word.strip().casefold() for word in (exclude_meal_keywords or []) if word.strip()]
     matches = [
         entry for entry in restaurants
-        if (max_budget is None or entry.price_twd <= max_budget)
+        if (min_budget is None or entry.price_twd >= min_budget)
+        and (max_budget is None or entry.price_twd <= max_budget)
         and (max_walk_minutes is None or entry.walk_minutes <= max_walk_minutes)
         and required_tags.issubset(entry.diet_tags)
         and not any(word in entry.meal_name.casefold() for word in excluded)
@@ -51,6 +55,7 @@ def search_lunch(
     return {
         "status": "ok",
         "conditions": {
+            "min_budget": min_budget,
             "max_budget": max_budget,
             "max_walk_minutes": max_walk_minutes,
             "diet_tags": sorted(required_tags),
@@ -71,10 +76,12 @@ def build_search_tool(path: str | Path = DEFAULT_CATALOG):
         max_walk_minutes: int | None = None,
         diet_tags: list[str] | None = None,
         prefer_indoor: bool = False,
+        min_budget: int | None = None,
     ) -> dict:
         try:
             return search_lunch(
                 load_catalog(path),
+                min_budget=min_budget,
                 max_budget=max_budget,
                 max_walk_minutes=max_walk_minutes,
                 diet_tags=diet_tags,

@@ -6,7 +6,7 @@ from threading import RLock
 from typing import Any
 
 
-PREFERENCE_FIELDS = ("max_budget", "max_walk_minutes", "diet_tags", "prefer_indoor", "exclude_meal_keywords")
+PREFERENCE_FIELDS = ("min_budget", "max_budget", "max_walk_minutes", "diet_tags", "prefer_indoor", "exclude_meal_keywords")
 
 
 @dataclass
@@ -14,7 +14,7 @@ class SessionState:
     """Preferences and the exact candidate set belonging to the latest search."""
 
     preferences: dict[str, Any] = field(default_factory=lambda: {
-        "max_budget": None,
+        "min_budget": None, "max_budget": None,
         "max_walk_minutes": None,
         "diet_tags": [],
         "prefer_indoor": False,
@@ -29,6 +29,10 @@ class SessionState:
             raise ValueError(f"Unknown preference field(s): {', '.join(sorted(unknown))}")
         validated = validate_preferences(updates)
         with self._lock:
+            merged = {**self.preferences, **validated}
+            low, high = merged["min_budget"], merged["max_budget"]
+            if low is not None and high is not None and low > high:
+                raise ValueError("最低預算不可高於最高預算")
             self.preferences.update(validated)
             return self.snapshot_preferences()
 
@@ -49,7 +53,7 @@ class SessionState:
 
     def reset(self) -> None:
         with self._lock:
-            self.preferences = {"max_budget": None, "max_walk_minutes": None,
+            self.preferences = {"min_budget": None, "max_budget": None, "max_walk_minutes": None,
                                 "diet_tags": [], "prefer_indoor": False}
             self.candidate_ids = []
             self.search_version += 1
@@ -61,7 +65,7 @@ def validate_preferences(updates: dict[str, Any]) -> dict[str, Any]:
     if unknown:
         raise ValueError(f"Unknown preference field(s): {', '.join(sorted(unknown))}")
     result = dict(updates)
-    for key in ("max_budget", "max_walk_minutes"):
+    for key in ("min_budget", "max_budget", "max_walk_minutes"):
         if key in result and result[key] is not None:
             value = result[key]
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
